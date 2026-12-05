@@ -219,6 +219,27 @@ export function blocksRequeue(status: string, evidence: unknown, suiteVersion: n
 }
 export const QUOTA_RETRY_HOURS = 6;
 
+/**
+ * Cool-down after "candidate quota/capacity exhausted" cancellations grows with
+ * each one in the last 14 days (6h, 12h, 24h ... capped at 7 days). Two preview
+ * models with no free quota were re-queued every day from 19 Nov to 5 Dec and
+ * held the only free test slot, so no other model was ever tested.
+ */
+export function quotaCooldownHours(recentQuotaCancels: number): number {
+  if (recentQuotaCancels <= 0) return 0;
+  return Math.min(QUOTA_RETRY_HOURS * 2 ** (recentQuotaCancels - 1), 7 * 24);
+}
+
+/**
+ * A test left 'running' with an expired lease after its last allowed attempt is
+ * never claimed again (the claim RPC needs attempt < max_attempts), yet it still
+ * counts as active and blocks a slot. Two such tests (leases expired 19 and 22
+ * Nov) held 2 of the 3 slots. These are closed as failed, with the reason.
+ */
+export function isOrphanedTest(t: { status: string; lease_expires_at: string | null; attempt: number; max_attempts: number }, now: Date): boolean {
+  return t.status === "running" && !!t.lease_expires_at && Date.parse(t.lease_expires_at) < now.getTime() && t.attempt >= t.max_attempts;
+}
+
 export async function runCapabilityDiscovery(db: Db, env: (k: string) => string | undefined = (k) => Deno.env.get(k), now = new Date()): Promise<DiscoveryReport> {
   const listings = await listProviders(env);
   const access = await accessStates(db, env);
@@ -305,6 +326,12 @@ export async function runCapabilityDiscovery(db: Db, env: (k: string) => string 
     }
   }
 
+  // Close orphaned tests first so they stop holding slots (see isOrphanedTest).
+  const { data: runningTests } = await db.from("capability_test_queue").select("id,status,lease_expires_at,attempt,max_attempts").eq("status", "running");
+  for (const t of ((runningTests ?? []) as Array<{ id: string; status: string; lease_expires_at: string | null; attempt: number; max_attempts: number }>).filter((x) => isOrphanedTest(x, now))) {
+    await db.from("capability_test_queue").update({ status: "failed", last_error: "lease expired after the last allowed attempt; closed by discovery", completed_at: now.toISOString(), lease_owner: null, lease_expires_at: null }).eq("id", t.id).eq("status", "running");
+  }
+
   // Controlled evaluation: queue configured, not-yet-evaluated models, a few at a time.
   const { count: active } = await db.from("capability_test_queue").select("id", { count: "exact", head: true }).in("status", ["queued", "running"]);
   let slots = Math.max(0, MAX_ACTIVE_TESTS - (active ?? 0));
@@ -330,9 +357,10 @@ export async function runCapabilityDiscovery(db: Db, env: (k: string) => string 
       // A test cancelled because the candidate's own quota/capacity was exhausted
       // is retried after a cool-down, not every hour (it would hold the executor
       // for 5 ticks each time and delay every other candidate).
-      const { data: coolingDown } = await db.from("capability_test_queue").select("id").eq("candidate_id", c.id).eq("status", "cancelled")
-        .like("last_error", "candidate quota/capacity exhausted%").gte("completed_at", new Date(now.getTime() - QUOTA_RETRY_HOURS * 3600_000).toISOString()).limit(1);
-      if ((coolingDown ?? []).length) continue;
+      const { data: quotaCancels } = await db.from("capability_test_queue").select("completed_at").eq("candidate_id", c.id).eq("status", "cancelled")
+        .like("last_error", "candidate quota/capacity exhausted%").gte("completed_at", new Date(now.getTime() - 14 * 86400_000).toISOString()).order("completed_at", { ascending: false });
+      const qc = (quotaCancels ?? []) as Array<{ completed_at: string }>;
+      if (qc.length && Date.parse(qc[0].completed_at) > now.getTime() - quotaCooldownHours(qc.length) * 3600_000) continue;
       const { error } = await db.from("capability_test_queue").insert({ candidate_id: c.id, benchmark_suite: "fkaios_core", priority: evaluationPriority(c.model), status: "queued" });
       if (!error) {
         slots--;

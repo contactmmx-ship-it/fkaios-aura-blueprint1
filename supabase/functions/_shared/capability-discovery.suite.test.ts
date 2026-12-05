@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 
-import { blocksRequeue, needsEvaluation } from "./capability-discovery.ts";
+import { blocksRequeue, isOrphanedTest, needsEvaluation, quotaCooldownHours } from "./capability-discovery.ts";
 
 Deno.test("never-evaluated models need evaluation", () => {
   if (!needsEvaluation("discovered", null, 2)) throw new Error("discovered models must be tested");
@@ -22,4 +22,17 @@ Deno.test("only open tests or tests on the current suite block a re-queue", () =
   if (blocksRequeue("passed", { progress: { suite_version: 1 } }, 2)) throw new Error("a v1 pass must not block a v2 test");
   if (blocksRequeue("failed", null, 2)) throw new Error("a pre-versioning result counts as v1");
   if (!blocksRequeue("passed", { progress: { suite_version: 2 } }, 2)) throw new Error("a v2 result must block");
+});
+
+Deno.test("quota cool-down grows with repeated quota cancellations, capped at 7 days", () => {
+  const got = [0, 1, 2, 3, 6, 20].map(quotaCooldownHours).join(",");
+  if (got !== "0,6,12,24,168,168") throw new Error(`cool-down ${got}`);
+});
+
+Deno.test("an expired lease after the last attempt is an orphan; a live or retryable one is not", () => {
+  const now = new Date("2026-12-05T00:00:00Z");
+  if (!isOrphanedTest({ status: "running", lease_expires_at: "2026-11-19T14:00:00Z", attempt: 3, max_attempts: 3 }, now)) throw new Error("must be orphan");
+  if (isOrphanedTest({ status: "running", lease_expires_at: "2026-11-19T14:00:00Z", attempt: 2, max_attempts: 3 }, now)) throw new Error("still retryable");
+  if (isOrphanedTest({ status: "running", lease_expires_at: "2026-12-06T00:00:00Z", attempt: 3, max_attempts: 3 }, now)) throw new Error("lease still live");
+  if (isOrphanedTest({ status: "queued", lease_expires_at: null, attempt: 0, max_attempts: 3 }, now)) throw new Error("queued is not orphan");
 });
