@@ -4,8 +4,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { recallTerms, recallWithStatus, sourceLink } from '../_shared/brain-recall.ts';
 import { checkDocument, sha256Hex, splitPages } from '../_shared/vault-document.ts';
+import { checkTool, checkUpdate, readInbox, recordToolApproval, writeMirrorUpdate } from '../_shared/mirror-bridge.ts';
 
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey, x-heartbeat-secret' };
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey, x-heartbeat-secret, x-mirror-bridge-secret' };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
 function userId(auth: string | null): string | null {
@@ -27,11 +28,30 @@ Deno.serve(async (req) => {
   // tests can run through this deployed service without a founder session. Read-only actions only.
   const hb = Deno.env.get('HEARTBEAT_SECRET');
   const serverTest = !!hb && req.headers.get('x-heartbeat-secret') === hb;
-  if (!serverTest && !signedIn(req.headers.get('Authorization'), url)) return json({ error: 'Unauthorized' }, 401);
+  // 5 Dec 2026 (bridge v1.1, founder approval): MIRROR's bridge gets its own secret and ONLY the three mirror_* actions.
+  const mb = Deno.env.get('MIRROR_BRIDGE_SECRET');
+  const mirrorBridge = !!mb && mb.length >= 24 && req.headers.get('x-mirror-bridge-secret') === mb;
+  if (!serverTest && !mirrorBridge && !signedIn(req.headers.get('Authorization'), url)) return json({ error: 'Unauthorized' }, 401);
   try {
     const arguments_ = await req.json().catch(() => ({}));
     const { action = 'search', query = '' } = arguments_ as { action?: string; query?: string };
     const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    if (action === 'mirror_update' || action === 'mirror_tool' || action === 'mirror_inbox') {
+      if (!mirrorBridge) return json({ error: 'mirror bridge only' }, 403);
+      const b = arguments_ as Record<string, unknown>;
+      if (action === 'mirror_inbox') return json(await readInbox(db));
+      if (action === 'mirror_update') {
+        const u = checkUpdate(b);
+        if ('error' in u) return json(u, 400);
+        const r = await writeMirrorUpdate(db, u);
+        return json(r, r.ok ? 200 : 500);
+      }
+      const t = checkTool(b);
+      if ('error' in t) return json(t, 400);
+      const r = await recordToolApproval(db, t);
+      return json(r, r.ok ? 200 : 500);
+    }
+    if (mirrorBridge && action !== 'search' && action !== 'browse') return json({ error: 'mirror bridge only' }, 403);
     // 5 Nov 2026: Knowledge Vault "Add Document" writes into this one memory, so the brain can use it at once.
     // Signed-in users only (never the server-test secret, which is read-only).
     if (action === 'add') {
