@@ -47,6 +47,8 @@ export interface SelectionOptions {
   avoid?: string[];
   /** "evaluation" may use discovered-but-untested resources; production may not. */
   purpose?: "production" | "evaluation";
+  /** Objective work only: may the founder-approved paid key (gemini_paid) be used, within the monthly cap? Default no. */
+  allowPaid?: boolean;
 }
 
 export interface SelectionDecision {
@@ -189,6 +191,7 @@ export function configuredProviderNames(env: (k: string) => string | undefined =
     ["anthropic", "ANTHROPIC_API_KEY"], ["gemini", "GEMINI_API_KEY"], ["openai", "OPENAI_API_KEY"],
     ["openrouter", "OPENROUTER_API_KEY"], ["groq", "GROQ_API_KEY"], ["mistral", "MISTRAL_API_KEY"],
     ["huggingface", "HUGGINGFACE_API_KEY"], ["self_hosted", "SELF_HOSTED_LLM_BASE_URL"],
+    ["gemini_paid", "GEMINI_PAID_API_KEY"],
   ];
   return keys.filter(([p, k]) => !!env(k) && !["false", "0"].includes(env(`PROVIDER_${p.toUpperCase()}_ENABLED`) ?? "")).map(([p]) => p);
 }
@@ -215,15 +218,44 @@ export async function selectResources(db: Db, taskClass: string, options: Select
   const allowedProviders = restrictProvidersForFreeTier(
     configuredProviders.map((name) => ({ name })), explicitlyFreeProviders, allowPaidFallback,
   ).map((provider) => provider.name);
+  // Founder decision 5 Dec 2026: free first; the paid Gemini key only for objective work and only while this
+  // month's recorded spend on it is under PAID_MONTHLY_CAP_USD (default $10). Otherwise it is never eligible.
+  let effectiveAllowed = allowedProviders.filter((p) => p !== "gemini_paid");
+  if (options.allowPaid && configuredProviders.includes("gemini_paid")) {
+    const spent = await paidSpendThisMonth(db, now);
+    const cap = paidMonthlyCapUsd(env);
+    if (paidBudgetOpen(spent, cap)) effectiveAllowed = [...effectiveAllowed, "gemini_paid"];
+  }
   return rankResources({
     taskClass,
     catalog,
     policy: (policyRes.data ?? null) as RoutingPolicy | null,
     performance: (perfRes.data ?? []) as PerformanceEntry[],
     configuredProviders,
-    allowedProviders,
+    allowedProviders: effectiveAllowed,
     unavailableProviders,
     options,
     now,
   });
+}
+
+export const DEFAULT_PAID_MONTHLY_CAP_USD = 10;
+
+/** Monthly cap in USD for the paid key; invalid or missing values fall back to the default. */
+export function paidMonthlyCapUsd(env: (k: string) => string | undefined = (k) => Deno.env.get(k)): number {
+  const n = Number((env("PAID_MONTHLY_CAP_USD") ?? "").trim());
+  return Number.isFinite(n) && n >= 0 && (env("PAID_MONTHLY_CAP_USD") ?? "").trim() !== "" ? n : DEFAULT_PAID_MONTHLY_CAP_USD;
+}
+
+/** Pure: is there room left this month? */
+export function paidBudgetOpen(spentUsd: number, capUsd: number): boolean {
+  return capUsd > 0 && spentUsd < capUsd;
+}
+
+/** Recorded spend on the paid key since the 1st of this month (UTC). A failed read counts as "cap reached": never spend blind. */
+export async function paidSpendThisMonth(db: Db, now = new Date()): Promise<number> {
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const { data, error } = await db.from("fkaios_execution_steps").select("cost_usd").eq("provider", "gemini_paid").gte("created_at", monthStart).limit(20000);
+  if (error) return Number.POSITIVE_INFINITY;
+  return ((data ?? []) as Array<{ cost_usd: number | null }>).reduce((a, r) => a + (Number(r.cost_usd) || 0), 0);
 }
