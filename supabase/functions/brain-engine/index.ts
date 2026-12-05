@@ -15,6 +15,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { reason as founderBrainReason, getFounderPrinciples } from '../_shared/founder-brain.ts';
 import { principlesBlock, replyText } from '../_shared/brain-chat.ts';
 import { recallBlock, recallWithStatus } from '../_shared/brain-recall.ts';
+import { writeChatMemory } from '../_shared/brain-chat-memory.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -129,6 +130,14 @@ Deno.serve(async (req) => {
       if (asstErr) throw asstErr;
 
       await supabase.from('brain_conversations').update({ updated_at: new Date().toISOString() }).eq('id', body.conversationId);
+
+      // ONE BRAIN step 2: this conversation becomes part of the shared recall (knowledge library, B01).
+      // Service role because the library is not readable/writable by user sessions. A failure never blocks the reply.
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (serviceKey) {
+        const mem = await writeChatMemory(createClient(supabaseUrl, serviceKey), body.conversationId);
+        log(mem.error ? 'warn' : 'info', 'Brain chat memory written', { turns: mem.turns, skipped: mem.skipped ?? null, error: mem.error ?? null }, id);
+      }
 
       log('info', 'Brain chat reply generated', { conversationId: body.conversationId }, id);
       return okRes({ message: assistantMsg }, id);
