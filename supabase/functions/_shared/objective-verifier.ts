@@ -361,7 +361,7 @@ export async function verifyObjective(db: Db, input: {
     ok: baseChecks.ok && competitorChecks.ok,
     problems: [...baseChecks.problems, ...competitorChecks.problems].slice(0, 30),
   };
-  const selection = await selectResources(db, "verification", { avoid: input.producerRefs });
+  const selection = await selectResources(db, "verification", { avoid: input.producerRefs, allowPaid: true });
   const { system, user } = buildVerifierPrompt(input.objective, input.criteria, input.deliverable.slice(0, 40000), input.evidence.slice(0, VERIFIER_EVIDENCE_CHARS));
   const startedAt = new Date();
   const result = await callLLMOnResources(

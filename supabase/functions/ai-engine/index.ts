@@ -1721,7 +1721,7 @@ async function callLLM(systemPrompt: string, userContent: string, cid: string, t
     let selection: SelectionDecision | null = null;
     let result;
     if (ctx?.useSelection && !req.toolSchema) {
-      selection = await selectResources(supabase, ctx.taskClass, { avoid: ctx.avoid });
+      selection = await selectResources(supabase, ctx.taskClass, { avoid: ctx.avoid, allowPaid: true }); // objective work only (useSelection)
       result = selection.resources.length > 0
         ? await callLLMOnResources(req, allProviders, selection.resources)
         : null;

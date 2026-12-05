@@ -13,7 +13,7 @@ import { restrictProvidersForFreeTier } from "./provider-policy.ts";
 // functions (e.g. ai-engine) never construct or hold adapters themselves —
 // they import buildDefaultRouterConfig() and callLLM(), nothing else.
 
-export type ProviderName = "anthropic" | "gemini" | "openai" | "deepseek" | "glm" | "openrouter" | "groq" | "mistral" | "huggingface" | "self_hosted";
+export type ProviderName = "anthropic" | "gemini" | "openai" | "deepseek" | "glm" | "openrouter" | "groq" | "mistral" | "huggingface" | "self_hosted" | "gemini_paid";
 
 export type FunctionClass =
   | "founder_intelligence" // quality priority
@@ -192,6 +192,10 @@ function getAnthropicApiKey(): string {
 function getGeminiApiKey(): string {
   return Deno.env.get("GEMINI_API_KEY") ?? "";
 }
+/** Founder-approved (5 Dec 2026) paid Gemini key, a separate billed key. Used only for objective work, behind a monthly cap. */
+export function getGeminiPaidApiKey(): string {
+  return Deno.env.get("GEMINI_PAID_API_KEY") ?? "";
+}
 function getOpenAIApiKey(): string {
   return Deno.env.get("OPENAI_API_KEY") ?? "";
 }
@@ -352,6 +356,9 @@ function resolveModel(
 function getAnthropicModel(functionClass?: FunctionClass): string {
   return resolveModel("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001", ANTHROPIC_CLASS_DEFAULTS, functionClass);
 }
+function getGeminiPaidModel(_functionClass?: FunctionClass): string {
+  return (Deno.env.get("GEMINI_PAID_MODEL") ?? "").trim() || "gemini-3.5-flash";
+}
 function getGeminiModel(functionClass?: FunctionClass): string {
   return resolveModel("GEMINI_MODEL", "gemini-3.5-flash-lite", GEMINI_CLASS_DEFAULTS, functionClass);
 }
@@ -372,6 +379,9 @@ function getHuggingFaceModel(functionClass?: FunctionClass): string { return res
 const DEFAULT_PRICING = {
   anthropic: { inputPerMtok: 1.00, outputPerMtok: 5.00 }, // claude-haiku-4-5
   gemini: { inputPerMtok: 0.30, outputPerMtok: 2.50 }, // gemini-3.5-flash-lite
+  // Paid key: priced as gemini-3.5-flash (ai.google.dev pricing, checked 5 Dec 2026). If GEMINI_PAID_MODEL is a
+  // cheaper model this over-counts, so the monthly cap stops early rather than late.
+  gemini_paid: { inputPerMtok: 0.75, outputPerMtok: 4.50 },
   openai: { inputPerMtok: 1.00, outputPerMtok: 6.00 }, // gpt-5.6-luna
 } as const;
 
@@ -595,14 +605,15 @@ export const groqAdapter=buildOpenAICompatibleAdapter("groq",getGroqApiKey,getGr
 export const mistralAdapter=buildOpenAICompatibleAdapter("mistral",getMistralApiKey,getMistralModel,"https://api.mistral.ai/v1");
 export const huggingFaceAdapter=buildOpenAICompatibleAdapter("huggingface",getHuggingFaceApiKey,getHuggingFaceModel,"https://router.huggingface.co/v1");
 
-export const geminiAdapter: ProviderAdapter = {
-  name: "gemini",
-  getModel: getGeminiModel,
+function buildGeminiAdapter(name: "gemini" | "gemini_paid", getKey: () => string, getModelFn: (c?: FunctionClass) => string, keyEnv: string): ProviderAdapter {
+  return {
+  name,
+  getModel: getModelFn,
   async call(request) {
-    const apiKey = getGeminiApiKey();
-    const model = request.model ?? getGeminiModel(request.functionClass);
+    const apiKey = getKey();
+    const model = request.model ?? getModelFn(request.functionClass);
     if (!apiKey) {
-      return { ok: false, httpStatus: 401, rawBody: { error: "GEMINI_API_KEY is not configured" }, latencyMs: 0, model };
+      return { ok: false, httpStatus: 401, rawBody: { error: `${keyEnv} is not configured` }, latencyMs: 0, model };
     }
     const maxTokens = request.maxTokens ?? 8192;
     const structured = isAnthropicToolSchema(request.toolSchema);
@@ -640,13 +651,17 @@ export const geminiAdapter: ProviderAdapter = {
     };
   },
   estimateCost(_request, response) {
-    const pricing = DEFAULT_PRICING.gemini;
+    const pricing = DEFAULT_PRICING[name];
     return ((response?.inputTokens ?? 0) / 1_000_000) * pricing.inputPerMtok + ((response?.outputTokens ?? 0) / 1_000_000) * pricing.outputPerMtok;
   },
   health() {
-    return { provider: "gemini", successRate: null, failureCount: 0, fallbackFrequency: null, avgLatencyMs: null, timeoutRate: null, costPerSuccessUsd: null, sampleSize: 0 };
+    return { provider: name, successRate: null, failureCount: 0, fallbackFrequency: null, avgLatencyMs: null, timeoutRate: null, costPerSuccessUsd: null, sampleSize: 0 };
   },
 };
+}
+export const geminiAdapter: ProviderAdapter = buildGeminiAdapter("gemini", getGeminiApiKey, getGeminiModel, "GEMINI_API_KEY");
+/** Never in the default provider order: reachable only through resource selection with allowPaid (objective work). */
+export const geminiPaidAdapter: ProviderAdapter = buildGeminiAdapter("gemini_paid", getGeminiPaidApiKey, getGeminiPaidModel, "GEMINI_PAID_API_KEY");
 
 
 export const selfHostedAdapter: ProviderAdapter = buildOpenAICompatibleAdapter(
@@ -1227,7 +1242,10 @@ export async function callLLMOnResources(
   }
   for (const resource of pass) {
     if (deadProviders.has(resource.provider)) continue;
-    const adapter = config.providers.find((p) => p.name === resource.provider);
+    // The paid Gemini key is never in the default provider list (background work must not spend);
+    // a selection may still name it when the caller allowed paid work and the monthly cap has room.
+    const adapter = config.providers.find((p) => p.name === resource.provider)
+      ?? (resource.provider === "gemini_paid" && getGeminiPaidApiKey() ? geminiPaidAdapter : undefined);
     if (!adapter) continue; // provider not configured in this runtime
     const start = Date.now();
     let response: RawProviderResponse | null = null;
