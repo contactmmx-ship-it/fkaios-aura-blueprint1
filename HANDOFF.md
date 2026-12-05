@@ -1,5 +1,14 @@
 # FKAIOS — SESSION HANDOFF (read this first, then continue)
 
+## LATEST — 2026-12-05 (World Radar unstuck; MIRROR captures)
+**State**
+- **PR #257 (deployed by CI):** two capability tests had sat `running` since 19/22 Nov with expired leases after their last attempt (claim RPC needs `attempt < max_attempts`), holding 2 of 3 slots; two preview models with no free quota took the last slot daily and were cancelled after 5 deferrals, so no test finished after 3 Nov. Discovery now closes such orphans (`isOrphanedTest`) and uses a growing quota cool-down (`quotaCooldownHours`, 6h → 7d). Verified live: 2 orphans closed, 3 tests queued.
+- Daily AI World digest: papers already in the last 14 days' digests are skipped (`seenPaperIds`); off-topic fields need a project match (`OFF_TOPIC`); repackaged commercial software is a NOISE term.
+- Founder decision 5 Dec: MIRROR + FKAIOS are the single platform. Claude-chat work reaches MIRROR as approval cards (MIRROR v1.20); approved items are copied nightly into the knowledge library as `project_ref='M01'` sources by a scheduled task (data only, no FKAIOS code/config change).
+- Founder approved removing personal (non-business) ChatGPT chats from the knowledge library; list shown to him first.
+
+**Next:** One Brain steps 2–6 below (unchanged), and a weekly top-5 adoption proposal from Radar tests into `approvals`.
+
 ## LATEST — 2026-11-19 (One Brain programme started)
 **State**
 - Supabase project moved to the **Pro plan** (free egress quota had blocked every edge function with HTTP 402).
