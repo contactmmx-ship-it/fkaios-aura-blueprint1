@@ -18,7 +18,7 @@
 - **Step 1 DONE (PR #255, deployed by CI):** `getGoals()` reads goal rows directly (`_shared/goal-hierarchy.ts` + test); `seedGoalHierarchy()` writes only missing goals. 1,076 duplicate goal rows re-labelled `memory_type='goal_archived_duplicate'` (reversible, nothing deleted). Verified: next tick 200, 0 new goal rows, 2 goals.
 
 **Next (in order, each = branch + PR + CI + live proof)**
-2. Brain Chat messages into the shared recall (one memory).
+2. ~~Brain Chat messages into the shared recall (one memory).~~ **DONE 2026-12-05 (PR #259, brain-engine v96):** after each reply the conversation's memorable turns are written as one knowledge-library source (project_ref `B01`, storage_path `brain-chat/<conversation id>`); trivial/test turns, credential-like text and the internal monologue are skipped; long numbers and PAN-like ids masked. No backfill (old history is test chatter). Live end-to-end proof pending the founder's next real Brain Chat question → check `fkaios_knowledge_sources where project_ref='B01'`. Also 5 Dec: 22 personal ChatGPT chats + ID/kundli pages removed from the knowledge library on founder approval.
 3. One decision record + outcome → lesson loop (same pattern as MIRROR v1.9 outcome learning).
 4. Self-Learning screen reads real lessons.
 5. Retire `brain-chat` function; executive-brain output as an input to the brain.
