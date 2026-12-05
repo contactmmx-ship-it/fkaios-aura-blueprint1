@@ -24,11 +24,15 @@
 - Next: once the secret is set, run one small no-spend-to-outside test objective and record evidence on issue #188.
 - MIRROR side 5 Dec: v1.20.3 safety filter; nightly capture task Part B proven (10 approved updates → M01); Part A cannot read past chats in scheduled runs → cards are filed at the end of each work chat instead.
 
+**5 Dec 2026 (night) — bridge v1.1 + PR triage**
+- MIRROR bridge v1.1: FKAIOS #263 (memory-search `mirror_update` / `mirror_tool` / `mirror_inbox` behind `MIRROR_BRIDGE_SECRET`), rajeev_ai #41 (bridge 1.1.0 + MIRROR 1.21.0; CI now also runs bridge tests, draft #12 closed as superseded). Live: bridge health `write:false` until the founder sets the SAME random value as `MIRROR_BRIDGE_SECRET` (Supabase secret) and `FKAIOS_MIRROR_BRIDGE_SECRET` (Vercel project mirror-fkaios-bridge, then redeploy).
+- Open PR triage (no merges): #195/#180 migration-record PRs fail migrations/drift CI — fix or close; #166, #248 docs — mergeable after ready-for-review; #141 conflicts — rebase; #229 keep for the ChatGPT export; #191 contains client questionnaire content in a PUBLIC repo — founder to decide close + branch delete; #178, #173 (cron credentials in URLs — security), #116/#113 (new column) need review/approval; #112 local inference — fallback option; #98 — ideas list.
+
 **Next (in order, each = branch + PR + CI + live proof)**
 2. ~~Brain Chat messages into the shared recall (one memory).~~ **DONE 2026-12-05 (PR #259, brain-engine v96):** after each reply the conversation's memorable turns are written as one knowledge-library source (project_ref `B01`, storage_path `brain-chat/<conversation id>`); trivial/test turns, credential-like text and the internal monologue are skipped; long numbers and PAN-like ids masked. No backfill (old history is test chatter). Live end-to-end proof pending the founder's next real Brain Chat question → check `fkaios_knowledge_sources where project_ref='B01'`. Also 5 Dec: 22 personal ChatGPT chats + ID/kundli pages removed from the knowledge library on founder approval.
-3. One decision record + outcome → lesson loop (same pattern as MIRROR v1.9 outcome learning).
-4. Self-Learning screen reads real lessons.
-5. Retire `brain-chat` function; executive-brain output as an input to the brain.
+3. ~~One decision record + outcome → lesson loop.~~ **DONE 5 Dec (PR #264):** decision-engine `outcome` action → status, Self-Learning lesson, L01 library page.
+4. ~~Self-Learning screen reads real lessons.~~ **DONE 5 Dec:** outcomes land in brain_learning_insights.
+5. ~~Retire `brain-chat` function~~ **DONE 5 Dec (410 stub)**; executive-brain output as brain input still open.
 6. One front door (single chat) — only with founder approval.
 
 ---
