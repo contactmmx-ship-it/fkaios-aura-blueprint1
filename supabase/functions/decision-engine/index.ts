@@ -12,6 +12,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { reason as founderBrainReason, getFounderPrinciples } from '../_shared/founder-brain.ts';
 // ONE BRAIN step 2 (28 Oct 2026): recall the founder's past work before scoring a decision.
 import { recall, recallBlock } from '../_shared/brain-recall.ts';
+import { checkOutcome, recordOutcome } from '../_shared/decision-outcome.ts';
 
 // REGRESSION FIX (caught before this migration's first deploy): the pre-Sprint-4
 // live version built a founder-principles block into every scored decision via
@@ -91,7 +92,21 @@ Deno.serve(async (req) => {
     if (!user) return errRes('Unauthorized', 401, id);
     if (req.method !== 'POST') return errRes('Method not allowed', 405, id);
 
-    const { title, description } = await req.json() as { title?: string; description?: string };
+    const reqBody = await req.json() as { title?: string; description?: string; action?: string; [k: string]: unknown };
+    // ONE BRAIN step 3: the founder records what a decision actually led to → a lesson the whole brain remembers.
+    if (reqBody.action === 'outcome') {
+      const o = checkOutcome(reqBody);
+      if ('error' in o) return errRes(o.error, 400, id);
+      const { data: dec } = await supabase.from('brain_decisions').select('id, title, description, overall_score, created_at, status').eq('id', o.decisionId).maybeSingle();
+      if (!dec) return errRes('Decision not found', 404, id);
+      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      const libraryDb = serviceKey ? createClient(supabaseUrl, serviceKey) : supabase;
+      const r = await recordOutcome(supabase, libraryDb, dec, o.result, o.note, user.userId);
+      if (!r.ok) return errRes(r.error || 'Could not record the outcome', 500, id);
+      log('info', 'Decision outcome recorded', { decisionId: dec.id, result: o.result, library: r.library }, id);
+      return okRes({ ok: true, lesson: r.lesson, library: r.library }, id);
+    }
+    const { title, description } = reqBody;
     if (!title || typeof title !== 'string' || title.trim().length === 0) return errRes('title is required', 400, id);
 
     log('info', 'Scoring decision', { title }, id);

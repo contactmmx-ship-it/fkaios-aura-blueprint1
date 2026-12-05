@@ -57,6 +57,27 @@ export default function DecisionEngine() {
     } finally { setScoring(false); }
   };
 
+  // ONE BRAIN step 3: record what the decision actually led to → a lesson the whole brain remembers.
+  const [outcomeNote, setOutcomeNote] = useState('');
+  const [savingOutcome, setSavingOutcome] = useState(false);
+  const [outcomeMsg, setOutcomeMsg] = useState<string | null>(null);
+  const recordOutcome = async (result: 'worked' | 'mixed' | 'failed') => {
+    if (!selected || savingOutcome) return;
+    setSavingOutcome(true); setOutcomeMsg(null);
+    try {
+      const { data, error: fnError } = await supabase.functions.invoke('decision-engine', { body: { action: 'outcome', decision_id: selected.id, result, note: outcomeNote } });
+      if (fnError || data?.error) throw new Error(data?.error || fnError?.message || 'Could not save');
+      const status = `outcome_${result}`;
+      setDecisions((ds) => ds.map((d) => (d.id === selected.id ? { ...d, status } : d)));
+      setSelected({ ...selected, status });
+      setOutcomeNote('');
+      setOutcomeMsg('Saved. This lesson is now in Self-Learning and in the shared memory.');
+    } catch (e) {
+      setOutcomeMsg(e instanceof Error ? e.message : 'Could not save');
+    } finally { setSavingOutcome(false); }
+  };
+  const outcomeLabel: Record<string, string> = { outcome_worked: 'Worked', outcome_mixed: 'Mixed', outcome_failed: "Didn't work" };
+
   // Same 0-100 scale fix as ScoreBar above.
   const verdict = (s: number) => s >= 80 ? { label: 'Strongly Recommended', color: 'text-emerald-400 bg-emerald-500/10' } : s >= 60 ? { label: 'Recommended with Conditions', color: 'text-amber-400 bg-amber-500/10' } : { label: 'Not Recommended', color: 'text-red-400 bg-red-500/10' };
   const scoreColor = (s: number) => s >= 80 ? 'text-emerald-400' : s >= 60 ? 'text-amber-400' : 'text-red-400';
@@ -111,6 +132,23 @@ export default function DecisionEngine() {
                   <div className="text-center"><p className={`text-3xl font-bold ${scoreColor(selected.overall_score)}`}>{selected.overall_score?.toFixed(1) || '0'}</p><p className="text-[10px] text-slate-500">/100</p></div>
                 </div>
                 {(() => { const v = verdict(selected.overall_score); return <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg ${v.color} text-sm font-medium`}>{v.label}</div>; })()}
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-white">What actually happened?</h3>
+                {outcomeLabel[selected.status] ? (
+                  <p className="text-xs text-slate-300">Outcome recorded: <span className="font-semibold text-white">{outcomeLabel[selected.status]}</span>. The lesson is in Self-Learning.</p>
+                ) : (
+                  <>
+                    <p className="text-[11px] text-slate-500">Once you know the result, record it. The brain learns from it the next time a similar decision comes up.</p>
+                    <input value={outcomeNote} onChange={e => setOutcomeNote(e.target.value)} placeholder="One line: what happened, with numbers if you have them" className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+                    <div className="flex gap-2 flex-wrap">
+                      <button onClick={() => recordOutcome('worked')} disabled={savingOutcome || outcomeNote.trim().length < 5} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs cursor-pointer">Worked</button>
+                      <button onClick={() => recordOutcome('mixed')} disabled={savingOutcome || outcomeNote.trim().length < 5} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-lg text-xs cursor-pointer">Mixed</button>
+                      <button onClick={() => recordOutcome('failed')} disabled={savingOutcome || outcomeNote.trim().length < 5} className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs cursor-pointer">Didn't work</button>
+                    </div>
+                  </>
+                )}
+                {outcomeMsg && <p className="text-[11px] text-slate-400">{outcomeMsg}</p>}
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
                 <h3 className="text-sm font-semibold text-white">Evaluation Dimensions</h3>
