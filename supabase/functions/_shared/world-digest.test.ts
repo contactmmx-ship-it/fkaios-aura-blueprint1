@@ -115,3 +115,26 @@ Deno.test("the digest becomes a W01 library source; a rewrite replaces its pages
   await writeWorldDigest(db, "2026-10-30", "# AI World Radar: 2026-10-30\nsecond");
   if (db.pages.length !== before) throw new Error("identical digest must not rewrite");
 });
+
+import { OFF_TOPIC, rankPapersByInterest as rankP, seenPaperIds } from "./world-digest.ts";
+import { NOISE_TERMS } from "./ecosystem-discovery.ts";
+
+Deno.test("papers already in a recent digest are not repeated; off-topic needs a project match", () => {
+  const ps = [
+    { id: "2612.00001", title: "Self-improving agents with long-term memory", summary: "agentic memory", upvotes: 0, url: "" },
+    { id: "2612.00002", title: "Deep reinforcement learning for multi-UAV data harvesting", summary: "drones with memory", upvotes: 0, url: "" },
+    { id: "2612.00003", title: "Reasoning with reflection for planning", summary: "test-time reasoning", upvotes: 0, url: "" },
+  ];
+  const seen = seenPaperIds(["- X (https://arxiv.org/abs/2612.00003)."]);
+  const ids = rankP(ps, 8, seen).map((p) => p.id);
+  if (ids.join(",") !== "2612.00001") throw new Error(`got ${ids}`);
+  if (!OFF_TOPIC.test("bimanual robot tool use")) throw new Error("robots are off-topic");
+});
+
+Deno.test("repackaged commercial software is noise, real OCR is not", () => {
+  const isNoise = (s: string) => NOISE_TERMS.some((n) => n.term.test(s));
+  for (const s of ["Adobe Acrobat Pro 2026 (64-Bit) Offline PDF Editor, OCR & Preflight Configuration Suite", "ABBYY PDF Transformer for Windows: Create, Edit, Convert and OCR PDFs", "Office 2024 activator"])
+    if (!isNoise(s)) throw new Error(`should be noise: ${s}`);
+  for (const s of ["PaddleOCR: turn any PDF or image into structured data", "OCRmyPDF adds an OCR text layer to scanned PDF files"])
+    if (isNoise(s)) throw new Error(`should not be noise: ${s}`);
+});

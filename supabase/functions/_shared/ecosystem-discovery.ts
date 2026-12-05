@@ -15,7 +15,7 @@
 // scheduled runs makes the daily run idempotent; a failed run is retried on a
 // later tick, at most MAX_SCHEDULED_ATTEMPTS times a day.
 
-import { buildWorldDigest, fetchDailyPapers, writeWorldDigest, type DigestFind, type Paper } from "./world-digest.ts";
+import { buildWorldDigest, fetchDailyPapers, seenPaperIds, writeWorldDigest, type DigestFind, type Paper } from "./world-digest.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -88,6 +88,9 @@ export const NOISE_TERMS: Array<{ term: RegExp; reason: string }> = [
   { term: /\b(jailbreak|cheat|aimbot|bypass (captcha|paywall|license))\b/i, reason: "abuse tooling" },
   { term: /(\bawesome[- ]list\b|\/awesome-)/i, reason: "link list, not a tool" },
   { term: /\b(minecraft|roblox|game mod|anime girl|waifu)\b/i, reason: "games / entertainment" },
+  // 5 Dec 2026: "Adobe Acrobat Pro 2026 x64 suite", "ABBYY PDF Transformer for Windows" repos scored 5 as OCR.
+  // Repackaged commercial software is piracy (and a malware risk): never a candidate. Founder rule: legal, ethical, moral.
+  { term: /\b(crack(ed)?|keygen|activator|serial[- ]key|licen[cs]e[- ]key|pre-?activated|full[- ]version|warez)\b|\b(adobe|acrobat|abbyy|photoshop|coreldraw|autocad|ms[- ]office|microsoft office)\b[\s\S]{0,60}\b(pro|suite|x64|20\d\d|offline|transformer|for windows)\b/i, reason: "repackaged commercial software (piracy / malware risk)" },
 ];
 export const NOISE_PENALTY = 6;
 
@@ -278,7 +281,13 @@ export async function runEcosystemDiscovery(db: Db, trigger: "scheduled" | "manu
     try {
       const date = localDateHour(now).date;
       let papers: Paper[] = [];
-      try { papers = await fetchDailyPapers(fetcher, date); sources.research_papers = { ok: true, parsed: papers.length }; }
+      // Papers already shown in the last 14 days' digests (other than today's) are not repeated.
+      const { data: recent } = await db.from("fkaios_knowledge_sources").select("id,title").like("title", "AI World Radar:%")
+        .gte("created_at", new Date(now.getTime() - 14 * 86400_000).toISOString()).neq("title", `AI World Radar: ${date}`);
+      const recentIds = ((recent ?? []) as Array<{ id: string }>).map((r) => r.id);
+      const { data: recentPages } = recentIds.length ? await db.from("fkaios_knowledge_pages").select("text").in("source_id", recentIds) : { data: [] };
+      const seen = seenPaperIds(((recentPages ?? []) as Array<{ text: string }>).map((p) => p.text));
+      try { papers = await fetchDailyPapers(fetcher, date, seen); sources.research_papers = { ok: true, parsed: papers.length, skipped_seen: seen.size }; }
       catch (e) { sources.research_papers = { ok: false, error: String(e).slice(0, 200) }; }
       // The first digest ever carries every relevant find already known; later ones only what is new or changed.
       const { count: digests } = await db.from("fkaios_knowledge_sources").select("id", { count: "exact", head: true }).like("title", "AI World Radar:%");

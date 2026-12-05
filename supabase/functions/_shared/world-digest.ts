@@ -37,6 +37,9 @@ export const RESEARCH_INTERESTS: Array<{ key: string; term: RegExp }> = [
   { key: "speech and Indian languages", term: /\b(speech|asr|tts|hindi|indic|multilingual)/i },
 ];
 
+/** Fields far from every project (robots, drones, cars, physics, wet-lab biology, other languages' corpora). */
+export const OFF_TOPIC = /\b(robot\w*|bimanual|manipulation|uav|drones?|autonomous driving|vehicles?|agv|quantum|protein|molecul\w*|genom\w*|transcriptom\w*|single-cell|medical imag\w*|icu|astronom\w*|rtl|chip design|fluid|satellite|turkish|tajik|vietnamese|marathi)\b/i;
+
 export interface Paper { id: string; title: string; summary: string | null; upvotes: number; url: string; relevance?: number }
 
 const xmlText = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
@@ -54,9 +57,18 @@ export function parseArxivAtom(xml: string): Paper[] {
   return out;
 }
 
-/** Keep the papers that touch the founder's research interests, most directions first. */
-export function rankPapersByInterest(papers: Paper[], limit = PAPERS_PER_DAY): Paper[] {
-  return papers.map((p) => ({ ...p, relevance: tagPaper(p).directions.length + (tagPaper(p).projects.length ? 1 : 0) }))
+/**
+ * Keep the papers that touch the founder's research interests, most directions first.
+ * 5 Dec 2026: the same papers were repeated for 2-4 days (arXiv's newest list doesn't change on weekends)
+ * and robot/drone/driving papers were tagged "could help FKAIOS". Papers already in a recent digest
+ * (seen ids) are dropped, and off-topic fields need a real project match to stay.
+ */
+export function rankPapersByInterest(papers: Paper[], limit = PAPERS_PER_DAY, seen: Set<string> = new Set()): Paper[] {
+  return papers.filter((p) => !seen.has(p.id)).map((p) => {
+    const t = tagPaper(p);
+    const off = OFF_TOPIC.test(`${p.title} ${p.summary ?? ""}`);
+    return { ...p, relevance: off && !t.projects.length ? 0 : t.directions.length + (t.projects.length ? 1 : 0) };
+  })
     .filter((p) => (p.relevance ?? 0) > 0)
     .sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0) || b.upvotes - a.upvotes)
     .slice(0, limit);
@@ -123,10 +135,17 @@ async function sha256Hex(s: string): Promise<string> {
 
 export const ARXIV_QUERY_URL = "https://export.arxiv.org/api/query?search_query=cat:cs.AI+OR+cat:cs.LG+OR+cat:cs.CL&sortBy=submittedDate&sortOrder=descending&max_results=100";
 
-export async function fetchDailyPapers(fetcher: Fetcher, _date: string): Promise<Paper[]> {
+export async function fetchDailyPapers(fetcher: Fetcher, _date: string, seen: Set<string> = new Set()): Promise<Paper[]> {
   const res = await fetcher(ARXIV_QUERY_URL, { headers: { "User-Agent": "fkaios-discovery" } });
   if (!res.ok) throw new Error(`arXiv HTTP ${res.status}`);
-  return rankPapersByInterest(parseArxivAtom(await res.text()));
+  return rankPapersByInterest(parseArxivAtom(await res.text()), PAPERS_PER_DAY, seen);
+}
+
+/** arXiv ids already written into recent digests (from their page text). */
+export function seenPaperIds(pageTexts: string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const t of pageTexts) for (const m of String(t ?? "").matchAll(/arxiv\.org\/abs\/([0-9]{4}\.[0-9]{4,5})/g)) ids.add(m[1]);
+  return ids;
 }
 
 /** Write (or replace) the day's digest as one W01 source in the knowledge library. */
