@@ -75,3 +75,30 @@ Deno.test("inbox lines put objectives blocked on the founder first, with no ids"
   assertEquals(items[0], { kind: "objective", title: "Prepare Acme plan — approve fee slabs", since: "2026-11-04" });
   assertEquals(items[1], { kind: "approval", title: "escalation blocked task: Task stuck", since: "2026-11-05" });
 });
+
+import { checkFinal, registerRow, writeFinal } from "./mirror-bridge.ts";
+
+Deno.test("registerRow shapes a work_item and drops non-https links", () => {
+  const r = registerRow({ master_key: "m-0123456789abcdef", brand: "Gio Paints", title: "Gio — Brand Blueprint", description: "Bana", tool: "Claude", is_final: "Pata nahi", link: "javascript:x", content: JSON.stringify({ kism: "Page", agla_kadam: "", kaun: "Claude" }) });
+  assertEquals(r.key, "m-0123456789abcdef");
+  assertEquals(r.link, "");
+  assertEquals(r.kism, "Page");
+  assertEquals(registerRow({ content: "not json" }).kism, "");
+});
+
+Deno.test("checkFinal accepts only Final / Purana / Pata nahi and a real key", () => {
+  assertEquals(checkFinal({ key: "m-0123456789abcdef", is_final: "Final" }), { key: "m-0123456789abcdef", is_final: "Final" });
+  assertEquals(checkFinal({ key: "m-0123456789abcdef", is_final: "Delete" }), { error: "is_final_must_be_Final_Purana_or_Pata_nahi" });
+  assertEquals(checkFinal({ key: "x", is_final: "Final" }), { error: "key_required" });
+});
+
+Deno.test("writeFinal updates only is_final on a work_item row, never inserts", async () => {
+  const calls: unknown[] = [];
+  const chain = { update(v: unknown) { calls.push(["update", v]); return chain; }, eq(c: string, v: string) { calls.push(["eq", c, v]); return chain; }, select() { return Promise.resolve({ data: [{ id: "1" }], error: null }); }, insert() { throw new Error("no insert"); } };
+  const db = { from(t: string) { calls.push(["from", t]); return chain; } };
+  assertEquals(await writeFinal(db, { key: "m-0123456789abcdef", is_final: "Purana" }), { ok: true });
+  assertEquals(calls[0], ["from", "project_hub"]);
+  const upd = calls[1] as [string, Record<string, unknown>];
+  assertEquals(Object.keys(upd[1]).sort(), ["is_final", "updated_at"]);
+  assert(calls.some((c) => JSON.stringify(c) === JSON.stringify(["eq", "type", "work_item"])));
+});
