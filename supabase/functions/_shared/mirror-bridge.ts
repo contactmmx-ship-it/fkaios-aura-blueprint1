@@ -102,3 +102,51 @@ export async function readInbox(db: Db): Promise<{ items: InboxItem[]; pending_a
   const approvals = ap.data ?? [], objectives = ob.data ?? [];
   return { items: inboxItems(approvals, objectives), pending_approvals: approvals.length, blocked_on_founder: objectives.length };
 }
+
+// ── Master register (founder approval 7 Dec 2026) ─────────────────────────────────────────────
+//   mirror_register → read-only: project_hub rows of type 'work_item' (all work, every tool/account).
+//   mirror_final    → the founder's tap in MIRROR: set is_final on ONE work_item row (Final / Purana / Pata nahi).
+//                     It touches only the is_final + updated_at columns of work_item rows; nothing else.
+
+export interface RegisterRow { key: string; brand: string; title: string; haal: string; tool: string; is_final: string; link: string; kism: string; agla: string; kaun: string }
+
+export const FINAL_CHOICES = ["Final", "Purana", "Pata nahi"] as const;
+
+/** Pure: shape one project_hub work_item row for MIRROR. */
+export function registerRow(r: { master_key?: string | null; brand?: string | null; title?: string | null; description?: string | null; tool?: string | null; is_final?: string | null; link?: string | null; content?: string | null }): RegisterRow {
+  let c: Record<string, unknown> = {};
+  try { c = JSON.parse(String(r.content ?? "{}")); } catch { c = {}; }
+  return {
+    key: clean(r.master_key, 40), brand: clean(r.brand, 60), title: clean(r.title, 200), haal: clean(r.description, 80),
+    tool: clean(r.tool, 80), is_final: clean(r.is_final, 12), link: /^https:\/\//.test(String(r.link ?? "")) ? clean(r.link, 300) : "",
+    kism: clean(c.kism, 40), agla: clean(c.agla_kadam, 160), kaun: clean(c.kaun, 20),
+  };
+}
+
+/** Read-only: the master register, optionally for one brand (case-insensitive, exact name). */
+export async function readRegister(db: Db, brand?: unknown): Promise<{ rows: RegisterRow[]; total: number }> {
+  let q = db.from("project_hub").select("master_key,brand,title,description,tool,is_final,link,content").eq("type", "work_item").order("brand").order("title").limit(1000);
+  const b = clean(brand, 60);
+  if (b) q = q.ilike("brand", b.replace(/[%_]/g, ""));
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []).map(registerRow);
+  return { rows, total: rows.length };
+}
+
+/** Pure: validate the founder's Final/Purana choice. */
+export function checkFinal(b: Record<string, unknown>): { key: string; is_final: string } | { error: string } {
+  const key = clean(b.key, 40), is_final = clean(b.is_final, 12);
+  if (!/^m-[0-9a-f]{16}$/.test(key)) return { error: "key_required" };
+  if (!(FINAL_CHOICES as readonly string[]).includes(is_final)) return { error: "is_final_must_be_Final_Purana_or_Pata_nahi" };
+  return { key, is_final };
+}
+
+/** Write the founder's choice on one work_item row. Never inserts or deletes. */
+export async function writeFinal(db: Db, f: { key: string; is_final: string }): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await db.from("project_hub").update({ is_final: f.is_final, updated_at: new Date().toISOString() })
+    .eq("type", "work_item").eq("master_key", f.key).select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "not_found" };
+  return { ok: true };
+}

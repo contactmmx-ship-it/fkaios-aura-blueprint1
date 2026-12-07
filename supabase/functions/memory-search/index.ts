@@ -4,7 +4,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { recallTerms, recallWithStatus, sourceLink } from '../_shared/brain-recall.ts';
 import { checkDocument, sha256Hex, splitPages } from '../_shared/vault-document.ts';
-import { checkTool, checkUpdate, readInbox, recordToolApproval, writeMirrorUpdate } from '../_shared/mirror-bridge.ts';
+import { checkFinal, checkTool, checkUpdate, readInbox, readRegister, recordToolApproval, writeFinal, writeMirrorUpdate } from '../_shared/mirror-bridge.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey, x-heartbeat-secret, x-mirror-bridge-secret' };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -28,7 +28,8 @@ Deno.serve(async (req) => {
   // tests can run through this deployed service without a founder session. Read-only actions only.
   const hb = Deno.env.get('HEARTBEAT_SECRET');
   const serverTest = !!hb && req.headers.get('x-heartbeat-secret') === hb;
-  // 5 Dec 2026 (bridge v1.1, founder approval): MIRROR's bridge gets its own secret and ONLY the three mirror_* actions.
+  // 5 Dec 2026 (bridge v1.1, founder approval): MIRROR's bridge gets its own secret and ONLY the mirror_* actions.
+  // 7 Dec 2026 (founder approval): + mirror_register (read master register) and mirror_final (his Final/Purana tap).
   const mb = Deno.env.get('MIRROR_BRIDGE_SECRET');
   const mirrorBridge = !!mb && mb.length >= 24 && req.headers.get('x-mirror-bridge-secret') === mb;
   if (!serverTest && !mirrorBridge && !signedIn(req.headers.get('Authorization'), url)) return json({ error: 'Unauthorized' }, 401);
@@ -36,10 +37,17 @@ Deno.serve(async (req) => {
     const arguments_ = await req.json().catch(() => ({}));
     const { action = 'search', query = '' } = arguments_ as { action?: string; query?: string };
     const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    if (action === 'mirror_update' || action === 'mirror_tool' || action === 'mirror_inbox') {
+    if (action === 'mirror_update' || action === 'mirror_tool' || action === 'mirror_inbox' || action === 'mirror_register' || action === 'mirror_final') {
       if (!mirrorBridge) return json({ error: 'mirror bridge only' }, 403);
       const b = arguments_ as Record<string, unknown>;
       if (action === 'mirror_inbox') return json(await readInbox(db));
+      if (action === 'mirror_register') return json(await readRegister(db, b.brand));
+      if (action === 'mirror_final') {
+        const f = checkFinal(b);
+        if ('error' in f) return json(f, 400);
+        const r = await writeFinal(db, f);
+        return json(r, r.ok ? 200 : (r.error === 'not_found' ? 404 : 500));
+      }
       if (action === 'mirror_update') {
         const u = checkUpdate(b);
         if ('error' in u) return json(u, 400);
